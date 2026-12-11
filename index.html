@@ -2132,6 +2132,7 @@ function htmlPago(p, opcional = false) {
     <div class="pago-otro" data-p="otro" hidden>
       <div class="chips" role="group" aria-label="Método de pago">${Object.entries(METODOS).map(([k, lab]) => `<label class="chip-radio"><input type="radio" name="metodo" value="${k}"><span>${lab}</span></label>`).join('')}</div>
       <div class="campo" data-p="refCampo" hidden><label for="${p}Ref" data-p="refEtq">Número de referencia</label><input id="${p}Ref" name="ref" autocomplete="off" inputmode="numeric"><span class="ayuda" data-p="refInfo"></span></div>
+      <label class="check" data-p="sinRefCampo" style="margin:4px 0 12px" hidden><input type="checkbox" name="sinRef"><span>No tiene N° de comprobante <small class="opc">(queda para revisar)</small></span></label>
       <div class="campo" data-p="ctaCampo" hidden><label for="${p}Cta">Dónde entró</label><select id="${p}Cta" name="cuentaPago"><option value="">Elegí…</option></select></div>
     </div>
   </div>`;
@@ -2147,7 +2148,10 @@ function mostrarOtroPago(f) {
   const otro = f.pago && f.pago.value === 'otro', box = parteP(f, 'otro'); if (!box) return;
   box.hidden = !otro;
   const m = f.metodo ? f.metodo.value : '';
-  parteP(f, 'refCampo').hidden = !otro || !m;
+  const puedeSinRef = m === 'transferencia' || m === 'billetera';
+  parteP(f, 'sinRefCampo').hidden = !otro || !puedeSinRef;
+  if (!puedeSinRef && f.sinRef) f.sinRef.checked = false;
+  parteP(f, 'refCampo').hidden = !otro || !m || !!(f.sinRef && f.sinRef.checked);
   parteP(f, 'ctaCampo').hidden = !otro || !DONDE_PAGO[m];
   if (f.cuentaPago && DONDE_PAGO[m] && f.cuentaPago.dataset.m !== m) {   // opciones según el medio elegido
     const antes = f.cuentaPago.value;
@@ -2209,7 +2213,7 @@ async function pagosParaRenovar(c, f, pre = null, opcional = false) {
   const opcion = (p, i) => `<label><input type="radio" name="pago" value="${esc(p.id)}" ${(elegido ? String(p.id) === elegido : pre && p.id === pre.id) ? 'checked' : ''}>
     <span><b>${esc(textoMonto(p.monto))} · ${esc(tituloPalabras(p.pagador) || 'Sin nombre')}</b><small>${esc(p.cuenta.nombre)} · ${esc(etiquetaDia(p.dia, hoy))} ${esc(p.hora)}${vinc.has(clavePagador(p.pagador)) ? ' · pagó por este cliente antes' : ''}</small></span></label>`;
   const opcionCap = x => `<label><input type="radio" name="pago" value="${esc(x.id)}" ${elegido === x.id ? 'checked' : ''}>
-    <span><b>${esc(textoMonto(x.monto))} · ${esc(tituloPalabras(x.pagador) || 'Sin nombre')}</b><small><span class="cap-pill">Captura</span>${esc(x.donde || 'sin cuenta')} · ${esc(etiquetaDia(x.dia, hoy))} ${esc(x.hora)} · Comp. ${esc(x.ref)}${vinc.has(clavePagador(x.pagador)) ? ' · pagó por este cliente antes' : ''}</small>${x.avisos ? `<small class="cap-aviso">${esc(x.avisos)}</small>` : ''}</span></label>`;
+    <span><b>${esc(textoMonto(x.monto))} · ${esc(tituloPalabras(x.pagador) || 'Sin nombre')}</b><small><span class="cap-pill">Captura</span>${esc(x.donde || 'sin cuenta')} · ${esc(etiquetaDia(x.dia, hoy))} ${esc(x.hora)}${x.ref ? ' · Comp. ' + esc(x.ref) : ''}${vinc.has(clavePagador(x.pagador)) ? ' · pagó por este cliente antes' : ''}</small>${x.avisos ? `<small class="cap-aviso">${esc(x.avisos.replace(/(^|; )sin número de comprobante/, '$1Sin N° de comprobante (queda para revisar)'))}</small>` : ''}</span></label>`;
   // transferencias y capturas juntas: las más probables para este cliente primero (la ya elegida desde Pagos queda arriba)
   const items = lista.map(p => ({ p, k: p === pre ? -1 : puntos(p) })).concat(caps.map(x => ({ x, k: puntos(x) })));
   if (!q && c) items.sort((u, v) => u.k - v.k);
@@ -2234,9 +2238,11 @@ function leerPago(f, nombre, montoTotal, meses, avisos, opcional = false) {
     const debe = Number(montoTotal) || 0;
     if (debe > 0 && x.monto.n && x.monto.n !== debe)
       avisos.push([`La captura es de ${gs(x.monto.n)} y por ${meses} ${plural(meses, 'mes', 'meses')} corresponde ${gs(debe)}. Revisá que sea la correcta.`, true]);
-    if (x.avisos) avisos.push([`Captura: ${x.avisos}.`, true]);
+    const otros = x.avisos.split('; ').filter(t => t && !/^sin número de comprobante/.test(t)).join('; ');
+    if (otros) avisos.push([`Captura: ${otros}.`, true]);
+    if (!x.ref) avisos.push(['La captura no tiene N° de comprobante: queda marcado para revisar en Pagos → Otros pagos.', false]);
     avisos.push([`Es una captura que mandó el cliente: verificá en la app de ${x.donde} que entró.`, false]);
-    return { manual: { metodo: x.metodo, ref: x.ref, monto: debe || x.monto.n, cuenta: x.donde } };
+    return { manual: Object.assign({ metodo: x.metodo, ref: x.ref, monto: debe || x.monto.n, cuenta: x.donde }, x.ref ? {} : { cap: x.archivo }) };
   }
   if (elegido !== 'otro') {
     const pago = pagoPorId(elegido);
@@ -2247,9 +2253,12 @@ function leerPago(f, nombre, montoTotal, meses, avisos, opcional = false) {
       avisos.push([`La transferencia es de ${gs(pago.monto.n)} y por ${meses} ${plural(meses, 'mes', 'meses')} corresponde ${gs(debe)}. Revisá que sea la correcta.`, true]);
     return { pago };
   }
-  const metodo = f.metodo ? f.metodo.value : '', ref = (f.ref ? f.ref.value : '').trim();
+  const metodo = f.metodo ? f.metodo.value : '';
+  const sinRef = !!(f.sinRef && f.sinRef.checked) && (metodo === 'transferencia' || metodo === 'billetera');
+  const ref = sinRef ? '' : (f.ref ? f.ref.value : '').trim();
   if (!metodo) return { error: 'Elegí el medio de pago.' };
-  if (metodo !== 'efectivo' && !ref) return { error: `Poné el ${ETQ_REF[metodo].toLowerCase()}: así no se puede usar dos veces.` };
+  if (sinRef) avisos.push(['Sin N° de comprobante: queda marcado para revisar en Pagos → Otros pagos.', false]);
+  if (metodo !== 'efectivo' && !ref && !sinRef) return { error: `Poné el ${ETQ_REF[metodo].toLowerCase()}: así no se puede usar dos veces.` };
   if (DONDE_PAGO[metodo] && !(f.cuentaPago && f.cuentaPago.value)) return { error: `Elegí dónde entró ${metodo === 'billetera' ? 'la billetera' : 'la transferencia'}.` };
   const k = claveRef(metodo, metodo === 'pagopar' ? digitos(ref) : ref), u = k && (S.pagosUsados || {})[k];
   if (u && u.cliente !== nombre) return { error: `Ese número ya se usó para ${u.cliente} (${u.usuario}, ${fechaHoraCorta(u.ts)}).` };
@@ -2265,22 +2274,23 @@ function leerPago(f, nombre, montoTotal, meses, avisos, opcional = false) {
   }
   return { manual };
 }
+const sinComp = x => !x.ref && (x.metodo === 'transferencia' || x.metodo === 'billetera');
 const textoPagoResumen = ({ pago, manual }) => pago
   ? `${esc(textoMonto(pago.monto))} de ${esc(tituloPalabras(pago.pagador))} (${esc(pago.cuenta.nombre)}, ${esc(pago.dia.slice(8, 10) + '/' + pago.dia.slice(5, 7))} ${esc(pago.hora)})`
-  : manual ? `${esc(METODOS[manual.metodo])}${manual.ref ? ' · ref. ' + esc(manual.ref) : ''}${manual.cuenta ? ' · ' + esc(manual.cuenta) : ''}` : 'sin pago registrado';
+  : manual ? `${esc(METODOS[manual.metodo])}${manual.ref ? ' · ref. ' + esc(manual.ref) : sinComp(manual) ? ' · <b class="txt-error">sin N° de comprobante</b>' : ''}${manual.cuenta ? ' · ' + esc(manual.cuenta) : ''}` : 'sin pago registrado';
 const pagoServidor = ({ pago, manual }) => pago ? pagoParaServidor(pago) : manual || null;
 // Después de guardar: el pago queda usado en este celular también (y se recuerda quién pagó por quién)
 function anotarPagoUsado({ pago, manual }, nombre, vincularA = [nombre]) {
   if (manual) {
-    const k = claveRef(manual.metodo, manual.ref);
-    if (k) { S.pagosUsados = Object.assign({}, S.pagosUsados || {}, { [k]: { cliente: nombre, usuario: S.usuario, ts: Date.now(), metodo: manual.metodo, ref: manual.ref } }); guardarPagosLocal({ lista: S.pagosCrudo || [], ultimaCarga: S.pagosCarga, hoy: S.pagosHoy, usados: S.pagosUsados, vinculos: S.pagosVinc }); }
+    const k = claveRef(manual.metodo, manual.ref) || (manual.cap ? 'cap:' + manual.cap : '');
+    if (k) { S.pagosUsados = Object.assign({}, S.pagosUsados || {}, { [k]: { cliente: nombre, usuario: S.usuario, ts: Date.now(), metodo: manual.metodo, ref: manual.ref } }); guardarPagosLocal({ lista: S.pagosCrudo || [], ultimaCarga: S.pagosCarga, hoy: S.pagosHoy, usados: S.pagosUsados, vinculos: S.pagosVinc, capturas: S.capturasCrudo || [] }); }
     if (S.otrosPagos) S.otrosPagos.unshift({ id: k || 'efe:' + Date.now(), cliente: nombre, usuario: S.usuario, ts: Date.now(), monto: manual.monto, metodo: manual.metodo, ref: manual.ref, cuenta: manual.cuenta, manual: true });
   }
   if (pago) {
     S.pagosUsados = Object.assign({}, S.pagosUsados || {}, { [pago.id]: { cliente: nombre, usuario: S.usuario, ts: Date.now(), monto: pago.monto.n, pagador: tituloPalabras(pago.pagador) } });
     const k = clavePagador(pago.pagador);
     if (k) S.pagosVinc = Object.assign({}, S.pagosVinc || {}, { [k]: vincularA.concat(((S.pagosVinc || {})[k] || []).filter(x => !vincularA.includes(x))).slice(0, 6) });
-    guardarPagosLocal({ lista: S.pagosCrudo || [], ultimaCarga: S.pagosCarga, hoy: S.pagosHoy, usados: S.pagosUsados, vinculos: S.pagosVinc });
+    guardarPagosLocal({ lista: S.pagosCrudo || [], ultimaCarga: S.pagosCarga, hoy: S.pagosHoy, usados: S.pagosUsados, vinculos: S.pagosVinc, capturas: S.capturasCrudo || [] });
     if (S.vista === 'pagos') renderListaPagos();
   }
 }
@@ -4208,15 +4218,30 @@ function aplicarPagos(r) {
 }
 // Comprobantes leídos de las capturas de WhatsApp (hoja CAPTURAS): se usan como "otro medio" con el número y la cuenta ya puestos
 function decCaptura(a) {
-  const [f, banco, pagador, monto, donde, ref, medio, avisos] = a;
+  const [f, banco, pagador, monto, donde, ref, medio, avisos, archivo] = a;
   const metodo = medio === 'billetera' ? 'billetera' : 'transferencia';
-  return { id: 'cap:' + metodo + ':' + ref, captura: true, f, dia: f.slice(0, 10), hora: f.slice(11, 16), entidad: banco || '', pagador: pagador || '',
+  return { id: ref ? 'cap:' + metodo + ':' + ref : 'cap:sin:' + (archivo || f), archivo: archivo || '', captura: true, f, dia: f.slice(0, 10), hora: f.slice(11, 16), entidad: banco || '', pagador: pagador || '',
     monto: { moneda: 'PYG', n: Number(monto) || 0 }, donde: donde || '', ref: String(ref || ''), metodo, avisos: avisos || '' };
 }
-const usoCaptura = x => (S.pagosUsados || {})[claveRef(x.metodo, x.ref)] || null;
+// la clave con la que queda usada: el número de comprobante o, si la captura no tiene, el archivo de la captura
+const claveCaptura = x => x.ref ? claveRef(x.metodo, x.ref) : 'cap:' + x.archivo;
+const usoCaptura = x => (S.pagosUsados || {})[claveCaptura(x)] || null;
 const capturaPorId = id => (S.capturas || []).find(x => x.id === id) || null;
-// Si la misma transferencia ya llegó por correo (el aviso trae el comprobante), la captura no se muestra
-const capturaEnCorreo = x => { const d = digitos(x.ref); return d.length >= 4 && (S.pagos || []).some(p => p.extra && digitos(p.extra).endsWith(d)); };
+// Si la misma transferencia ya llegó por correo, la captura no se muestra (vale la del correo, que ya está confirmada):
+// por el N° de comprobante si el aviso lo trae, o por mismo monto + mismo pagador + misma cuenta, con pocas horas de diferencia
+const palabrasNombre = t => new Set(clavePagador(t).split(' ').filter(w => w.length > 2));
+function capturaEnCorreo(x) {
+  const d = digitos(x.ref), tx = Date.parse(x.f), px = palabrasNombre(x.pagador);
+  return (S.pagos || []).some(p => {
+    if (d.length >= 4 && p.extra && digitos(p.extra).endsWith(d)) return true;
+    if (!x.monto.n || p.monto.moneda !== 'PYG' || p.monto.n !== x.monto.n) return false;
+    if (x.donde && p.cuenta.nombre && norm(x.donde) !== norm(p.cuenta.nombre)) return false;
+    const tp = Date.parse(p.f);
+    if (isNaN(tx) || isNaN(tp) || Math.abs(tp - tx) > 3 * 36e5) return false;
+    const pp = palabrasNombre(p.pagador);
+    return [...px].filter(w => pp.has(w)).length >= 2;   // el banco a veces pone primero el apellido
+  });
+}
 // Igual que en el servidor (norm_): sin tildes, minúsculas, solo letras y números
 const clavePagador = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const usoDe = p => (S.pagosUsados || {})[p.id] || null;
@@ -4357,7 +4382,7 @@ function renderOtrosPagos(q) {
   if (!l.length) return `<div class="vacio"><strong>${q ? 'Ningún pago con esa búsqueda' : 'Todavía no hay pagos cargados a mano'}</strong>Se registran al renovar eligiendo "Otro medio de pago".</div>`;
   return `<ul class="lista">${l.map(x => `<li><button class="pago otro-pago" data-accion="ver-otro-pago" data-id="${esc(x.id)}"><span class="pago-barra"></span>
     <span class="pago-txt"><b>${esc(x.cliente)}</b>
-      <span class="pago-meta"><span class="cta-pill">${esc(METODOS[x.metodo] || x.metodo || 'Otro')}</span><span>${x.ref ? 'Ref. ' + esc(x.ref) : 'Sin referencia'}${x.cuenta ? ' · ' + esc(x.cuenta) : ''}</span></span>
+      <span class="pago-meta"><span class="cta-pill">${esc(METODOS[x.metodo] || x.metodo || 'Otro')}</span><span>${x.ref ? 'Ref. ' + esc(x.ref) : sinComp(x) ? '<b class="txt-error">Sin N° de comprobante · revisar</b>' : 'Sin referencia'}${x.cuenta ? ' · ' + esc(x.cuenta) : ''}</span></span>
       <span class="pago-meta"><span>${esc(fechaHoraCorta(x.ts))} · ${esc(nombreCorto(x.usuario))}</span></span></span>
     <span class="pago-monto">${x.monto ? esc(gs(x.monto)) : ''}</span></button></li>`).join('')}</ul>`;
 }
@@ -4366,7 +4391,7 @@ function abrirOtroPago(id) {
   S.otroPagoActual = x;
   hoja.abrir(`${cabHoja(METODOS[x.metodo] || 'Otro pago', '')}
     <div class="pago-detalle"><div class="pago-grande">${x.monto ? esc(gs(x.monto)) : '—'}</div></div>
-    <dl class="datos">${[['Cliente', x.cliente], ['Medio de pago', METODOS[x.metodo] || x.metodo], x.ref && ['Referencia', x.ref], x.cuenta && ['Dónde entró', x.cuenta],
+    <dl class="datos">${[['Cliente', x.cliente], ['Medio de pago', METODOS[x.metodo] || x.metodo], x.ref ? ['Referencia', x.ref] : sinComp(x) && ['Referencia', 'Sin N° de comprobante (revisar)'], x.cuenta && ['Dónde entró', x.cuenta],
       ['Registrado por', x.usuario], ['Cuándo', fechaHoraCorta(x.ts)]].filter(Boolean).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     ${puede('destrabarPago') && x.ref ? `<div class="pila" style="margin-top:14px"><button class="btn" data-accion="destrabar-otro">Destrabar esta referencia</button>
       <p class="ayuda">Si se cargó por error, queda libre para usarla de nuevo.</p></div>` : ''}`);
@@ -4763,7 +4788,7 @@ document.addEventListener('change', e => {
   const t = e.target, f = t.form;
   if (t.hasAttribute('data-busca-serv')) return;
   marcarSucio(f);
-  if (tienePago(f) && (t.name === 'pago' || t.name === 'metodo')) { mostrarOtroPago(f); if (t.name === 'metodo') revisarPedido(f); }
+  if (tienePago(f) && (t.name === 'pago' || t.name === 'metodo' || t.name === 'sinRef')) { mostrarOtroPago(f); if (t.name === 'metodo') revisarPedido(f); }
   if (f && f.id === 'fRenovar' && t.name === 'meses') mesesRenovar(f);
   if (t.id === 'chkHuella') { cambiarHuella(t); return; }
   if (f && f.id === 'fEditar' && t.name === 'baja') { f.fecha.disabled = t.checked; if (!t.checked && !f.fecha.value) f.fecha.value = S.hoy; }
