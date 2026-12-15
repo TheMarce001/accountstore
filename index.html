@@ -140,6 +140,9 @@ main{flex:1}
 /* Chips */
 .chips{display:flex;gap:8px;overflow-x:auto;padding:4px 4px 10px;margin:0 -12px;padding-left:12px;padding-right:12px;scrollbar-width:none}
 .chips::-webkit-scrollbar{display:none}
+.dias-dif{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dias-mas{background:var(--ok-soft);color:var(--ok-ink)}
+.dias-menos{background:var(--venc-soft);color:var(--venc-ink)}
 .sumar-dias{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .sumar-dias>span{font-size:.8125rem;color:var(--muted);margin-right:2px}
 .sumar-dias .chip{min-height:32px;padding:0 12px;font-weight:600}
@@ -3070,7 +3073,7 @@ function previaForm(f) {
   // en Editar: cuántos días se mueve el vencimiento (ej. compensar días que no le funcionó)
   const c = editar ? S.porRow.get(Number(f.dataset.row)) : null;
   const dd = c && tipo(c) !== 'baja' && pISO(c.venc) ? difDiasIso(nv, c.venc) : 0;
-  box.innerHTML = `Vence el <b class="num">${dmy(nv)}</b>${dd ? ` · <b>${dd > 0 ? '+' : '−'}${Math.abs(dd)} ${plural(Math.abs(dd), 'día', 'días')}</b>` : ''}`;
+  box.innerHTML = `Vence el <b class="num">${dmy(nv)}</b>${dd ? ` <span class="dias-dif ${dd > 0 ? 'dias-mas' : 'dias-menos'}">${dd > 0 ? '+' : '−'}${Math.abs(dd)} ${plural(Math.abs(dd), 'día', 'días')}</span>` : ''}`;
 }
 
 // Mientras cargás un cliente nuevo: ¿ya existe por teléfono o por nombre?
@@ -3262,7 +3265,7 @@ async function guardarEditar(f) {
   if (!bajaDespues && d.fecha !== c.fecha) filas.push(['Activación', cambio(pISO(c.fecha) ? dmy(c.fecha) : 'sin fecha', dmy(d.fecha))]);
   if (venceAntes !== venceDespues) filas.push(['Vencimiento', cambio(venceAntes, venceDespues)]);
   const difDias = !bajaAntes && !bajaDespues && pISO(c.venc) ? difDiasIso(sumarMeses(d.fecha, mesesDespues), c.venc) : 0;
-  if (difDias) filas.push([difDias > 0 ? 'Se le suman' : 'Se le restan', `<b>${Math.abs(difDias)} ${plural(Math.abs(difDias), 'día', 'días')}</b>`]);
+  if (difDias) filas.push([difDias > 0 ? 'Se le suman' : 'Se le restan', `<span class="dias-dif ${difDias > 0 ? 'dias-mas' : 'dias-menos'}">${Math.abs(difDias)} ${plural(Math.abs(difDias), 'día', 'días')}</span>`]);
   if (!filas.length) return toast('No cambiaste nada.');
   const dif = mesesDespues - mesesAntes;
   if (!bajaDespues && Math.abs(dif) > 3) avisos.push([`Ojo: los meses ${dif > 0 ? 'suben' : 'bajan'} ${Math.abs(dif)} de golpe. Para cobrar un mes nuevo usá Renovar.`, true]);
